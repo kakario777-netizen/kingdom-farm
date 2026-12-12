@@ -52,6 +52,8 @@ func _shots(dir: String) -> void:
 	var ds := ["oak", "pine", "tulip", "fountain", "maple", "lamp"]
 	for n in ds.size(): G.S.tiles[A.call(24 + n, 32)] = {"t": "bld", "b": ds[n], "startAt": 0, "doneAt": 0}
 	for c in range(24, 34): G.S.tiles[A.call(c, 27)] = {"t": "bld", "b": "road_stone", "startAt": 0, "doneAt": 0}
+	for c in range(30, 34): G.S.tiles[A.call(c, 30)] = {"t": "bld", "b": "fence_wood", "startAt": 0, "doneAt": 0}
+	for r in range(28, 30): G.S.tiles[A.call(33, r)] = {"t": "bld", "b": "fence_iron", "startAt": 0, "doneAt": 0}
 	for c in [27, 28, 29]: G.S.tiles[A.call(c, 30)] = {"t": "plot", "crop": "pumpkin", "plantedAt": 0, "readyAt": G.S.gt - 10}
 	G.S.tiles[A.call(24, 25)].taxAt = 0
 	for e in [[25, 29, "pond"], [32, 29, "griffin"], [32, 31, "dragon"]]: G.S.tiles[A.call(e[0], e[1])] = {"t": "bld", "b": e[2], "startAt": 0, "doneAt": 0}
@@ -93,6 +95,26 @@ func _shots(dir: String) -> void:
 	ui.end_land_preview(); world.fit_cam()
 	await get_tree().create_timer(0.5).timeout
 	await shot(dir + "/g11_normal.png")
+	var pics := [["g12_settings", func(): ui.open_dev()], ["g13_me", func(): ui.open_me()], ["g14_castle", func(): ui.open_castle()],
+		["g15_grow", func(): G.S.tiles[A.call(27, 30)].readyAt = G.S.gt + 300; G.S.tiles[A.call(27, 30)].plantedAt = G.S.gt - 300; G.sel = A.call(27, 30); ui.open_growing()],
+		["g16_tax", func(): G.S.tiles[A.call(25, 25)].taxAt = G.S.gt + 500; G.sel = A.call(25, 25); ui.open_tax()],
+		["g17_build", func(): G.sel = A.call(26, 31); ui.open_building()],
+		["g18_job", func(): G.sel = A.call(27, 25); ui.open_job()]]
+	for e in pics:
+		ui.close_sheet(); e[1].call()
+		await get_tree().create_timer(0.7).timeout
+		await shot(dir + "/%s.png" % e[0])
+	ui.close_sheet(); ui.start_placing({"kind": "plot"})
+	await get_tree().create_timer(0.5).timeout
+	await shot(dir + "/g19_place.png")
+	ui.stop_placing(); world.cam.zoom = Vector2(2.6, 2.6); world.cam.position = D.P(27, 29)
+	G.S.tiles[A.call(27, 25)].job = {"startAt": G.S.gt - 100, "doneAt": G.S.gt + 100}
+	G.tiles_changed.emit()
+	await get_tree().create_timer(0.6).timeout
+	await shot(dir + "/g20_close.png")
+	ui.show_intro(); ui._intro_name()
+	await get_tree().create_timer(0.6).timeout
+	await shot(dir + "/g21_name.png")
 	get_tree().quit()
 
 func _ribshots(dir: String) -> void:

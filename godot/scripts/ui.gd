@@ -33,6 +33,8 @@ var sheet_body: VBoxContainer
 var sheet_scroll: ScrollContainer
 var live_l: Label = null
 var live_fn: Callable
+var live_bar: Control = null
+var live_prog: Callable
 var talk_box: Control
 var talk_txt: Label
 var talk_btn: Button
@@ -219,6 +221,48 @@ func capsule(dark := true) -> PanelContainer:
 func icon(kind: String, sz := 28.0) -> Control:
 	var id: String = {"coin": "ic_coin", "mojo": "ic_gem", "star": "ic_xp", "sickle": "ic_sickle", "shop": "ic_shop"}.get(kind, "ic_" + kind)
 	return gimg(id, sz, sz)
+
+## 그림 막대(틀+채움). 홈 안쪽 비율(gx0..gx1, gy0..gy1)은 그림마다 잰 값
+const BAR_GROOVE := {"bld_bar_frame": [0.15, 0.865, 0.29, 0.73], "quest_bar_frame": [0.095, 0.905, 0.295, 0.705], "world_bar_frame": [0.04, 0.96, 0.21, 0.8], "hud_xp_frame": [0.031, 0.969, 0.17, 0.83]}
+func ibar(frame: String, fill: String, w: float) -> Control:
+	var h := w / gaspect(frame); var g: Array = BAR_GROOVE[frame]
+	var c := Control.new(); c.custom_minimum_size = Vector2(w, h); c.size = Vector2(w, h); c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.add_child(gimg(frame, w, h))
+	var clip := Control.new(); clip.clip_contents = true; clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	clip.position = Vector2(w * g[0], h * g[2]); clip.size = Vector2(w * (g[1] - g[0]), h * (g[3] - g[2])); c.add_child(clip)
+	var f := TextureRect.new(); f.texture = gtex(fill); f.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; f.stretch_mode = TextureRect.STRETCH_SCALE
+	f.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS; f.size = clip.size; f.mouse_filter = Control.MOUSE_FILTER_IGNORE; clip.add_child(f)
+	c.set_meta("clip", clip); c.set_meta("full", clip.size.x)
+	return c
+func set_bar(c: Control, f: float) -> void:
+	var clip: Control = c.get_meta("clip"); clip.size.x = max(0.0, float(c.get_meta("full")) * clamp(f, 0.0, 1.0))
+
+## 액자 안 그림(건물 정보 창)
+func framed(tex: Texture2D, sz := 104.0) -> Control:
+	var c := Control.new(); c.custom_minimum_size = Vector2(sz, sz); c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.add_child(gimg("bld_pic_frame", sz, sz))
+	var tr := TextureRect.new(); tr.texture = tex; tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS; tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tr.position = Vector2(sz * 0.14, sz * 0.15); tr.size = Vector2(sz * 0.72, sz * 0.7); c.add_child(tr)
+	return c
+
+## 동그라미 초상(테 안에 얼굴)
+func ringed(tex: Texture2D, sz := 96.0) -> Control:
+	var c := Control.new(); c.custom_minimum_size = Vector2(sz, sz); c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var tr := TextureRect.new(); tr.texture = tex; tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS; tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tr.position = Vector2(sz * 0.17, sz * 0.2); tr.size = Vector2(sz * 0.66, sz * 0.62); c.add_child(tr)
+	c.add_child(gimg("portrait_ring", sz, sz))
+	return c
+
+## 아이콘 + 글자 한 줄 칸(stat_row)
+func stat_row(ic: String, text: String, w: float) -> Control:
+	var h := w / gaspect("stat_row")
+	var c := Control.new(); c.custom_minimum_size = Vector2(w, h); c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.add_child(gimg("stat_row", w, h))
+	var icn := gimg(ic, h * 0.56, h * 0.56); icn.position = Vector2(w * 0.07 - h * 0.28, h * 0.54 - h * 0.28); c.add_child(icn)
+	c.add_child(clab(text, 15, INK, Rect2(w * 0.17, 0, w * 0.78, h), 0, L, HORIZONTAL_ALIGNMENT_LEFT))
+	return c
 
 func pic(tex: Texture2D, sz := 64.0, grass := true) -> Control:
 	var box := PanelContainer.new()
@@ -516,16 +560,21 @@ func tab_btn(text: String, on: bool) -> Button:
 
 func info(tex: Texture2D, lines: Array, btns: Array) -> HBoxContainer:
 	var h := row(14)
-	h.add_child(pic(tex, 96))
-	var vb := VBoxContainer.new(); vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL; vb.add_theme_constant_override("separation", 4); h.add_child(vb)
+	h.add_child(framed(tex, 104))
+	var vb := VBoxContainer.new(); vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL; vb.add_theme_constant_override("separation", 6); h.add_child(vb)
 	for l in lines: vb.add_child(l)
 	var r := row(8)
 	for b in btns: r.add_child(b)
+	r.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	vb.add_child(r)
 	return h
 
-func live(fn: Callable) -> Label:
-	live_l = lab("", 22, Color("#c2560c")); live_fn = fn; live_l.text = fn.call(); return live_l
+func live(fn: Callable, prog = null) -> Control:
+	live_l = lab("", 22, Color("#c2560c")); live_fn = fn; live_l.text = fn.call()
+	if prog == null: live_bar = null; return live_l
+	var vb := VBoxContainer.new(); vb.add_theme_constant_override("separation", 2); vb.add_child(live_l)
+	live_bar = ibar("bld_bar_frame", "bld_bar_fill", 300); live_prog = prog; set_bar(live_bar, prog.call()); vb.add_child(live_bar)
+	return vb
 
 # =============== 대화 ===============
 func _build_talk() -> void:
@@ -673,10 +722,10 @@ func toast(msg: String) -> void:
 func _build_place() -> void:
 	var w := 420.0; var h := w / gaspect("place_bar")
 	place_bar = PanelContainer.new(); place_bar.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
-	place_bar.anchor_left = 0.5; place_bar.anchor_right = 0.5; place_bar.offset_left = -w / 2; place_bar.offset_right = w / 2; place_bar.offset_top = 62; place_bar.offset_bottom = 62 + h
+	place_bar.anchor_left = 0; place_bar.anchor_right = 0; place_bar.offset_left = 242; place_bar.offset_right = 242 + w; place_bar.offset_top = 62; place_bar.offset_bottom = 62 + h
 	var c := Control.new(); c.custom_minimum_size = Vector2(w, h); place_bar.add_child(c)
 	c.add_child(gimg("place_bar", w, h))
-	place_l = clab("", 14, INK, Rect2(w * 0.05, 0, w * 0.68, h), 0, L, HORIZONTAL_ALIGNMENT_LEFT); c.add_child(place_l)
+	place_l = clab("", 14, INK, Rect2(w * 0.115, 0, w * 0.62, h), 0, L, HORIZONTAL_ALIGNMENT_LEFT); c.add_child(place_l)
 	place_cancel = jbtn("그만", "white", 13); place_cancel.position = Vector2(w * 0.955 - place_cancel.custom_minimum_size.x, (h - place_cancel.custom_minimum_size.y) / 2)
 	place_cancel.pressed.connect(stop_placing); c.add_child(place_cancel)
 	place_bar.visible = false
@@ -768,12 +817,12 @@ func open_growing() -> void:
 	var i := G.sel; var T: Dictionary = G.S.tiles[i]; var C: Dictionary = D.CROPS[T.crop]
 	var b := open_sheet("%s 자라는 중" % C.n, "seed")
 	var cl := jbtn("뽑아내기", "white", 15); cl.pressed.connect(func(): G.clear_crop(i); close_sheet())
-	b.add_child(info(D.thumb("crop_%s_2" % T.crop), [lab("남은 시간", 18), live(func(): return G.remain_txt(float(T.readyAt) - G.S.gt)), lab("다 자란 뒤 오래 두면 시들어요", 13, INK_SOFT)], [mojo_btn(i), cl]))
+	b.add_child(info(D.thumb("crop_%s_2" % T.crop), [lab("남은 시간", 18), live(func(): return G.remain_txt(float(T.readyAt) - G.S.gt), func(): return G.prog(T.get("plantedAt", G.S.gt), T.readyAt)), lab("다 자란 뒤 오래 두면 시들어요", 13, INK_SOFT)], [mojo_btn(i), cl]))
 
 func open_building() -> void:
 	var i := G.sel; var T: Dictionary = G.S.tiles[i]; var B: Dictionary = D.BUILDS[T.b]
 	var b := open_sheet("%s 공사 중" % B.n, "building")
-	b.add_child(info(D.thumb(T.b), [lab("완성까지", 18), live(func(): return G.remain_txt(float(T.doneAt) - G.S.gt))], [mojo_btn(i)]))
+	b.add_child(info(D.thumb(T.b), [lab("완성까지", 18), live(func(): return G.remain_txt(float(T.doneAt) - G.S.gt), func(): return G.prog(T.startAt, T.doneAt))], [mojo_btn(i)]))
 
 func open_tax() -> void:
 	var i := G.sel; var T: Dictionary = G.S.tiles[i]; var B: Dictionary = D.BUILDS[T.b]
@@ -789,7 +838,7 @@ func open_job() -> void:
 func open_working() -> void:
 	var i := G.sel; var T: Dictionary = G.S.tiles[i]; var B: Dictionary = D.BUILDS[T.b]
 	var b := open_sheet("%s · %s 만드는 중" % [B.n, B.item], "building")
-	b.add_child(info(D.thumb(T.b), [lab("완성까지", 18), live(func(): return G.remain_txt(float(T.job.doneAt) - G.S.gt))], [mojo_btn(i)]))
+	b.add_child(info(D.thumb(T.b), [lab("완성까지", 18), live(func(): return G.remain_txt(float(T.job.doneAt) - G.S.gt), func(): return G.prog(T.job.startAt, T.job.doneAt))], [mojo_btn(i)]))
 
 func open_deco() -> void:
 	var i := G.sel; var T: Dictionary = G.S.tiles[i]; var B: Dictionary = D.BUILDS[T.b]
@@ -799,7 +848,7 @@ func open_deco() -> void:
 func expand_btn() -> Button:
 	var n: Dictionary = D.LANDS[G.S.land + 1]
 	var up: bool = n.n != D.LANDS[G.S.land].n
-	var b := ibtn("btn_expand", ("%s로" % n.n if up else "땅 넓히기") + " %sG" % D.comma(n.cost), 42, 0.28, 0.95, false)
+	var b := ibtn("btn_expand", ("%s로" % n.n if up else "땅 넓히기") + " %sG" % D.comma(n.cost), 48, 0.28, 0.95, false)
 	b.disabled = G.S.level < int(n.lv) or G.S.gold < float(n.cost)
 	b.disabled = false
 	b.pressed.connect(start_land_preview)
@@ -807,10 +856,10 @@ func expand_btn() -> Button:
 
 func open_castle() -> void:
 	var b := open_sheet(G.S.name, "castle")
-	var lines := [lab("%s · 레벨 %d" % [D.LANDS[G.S.land].n, G.S.level], 19), lab("다음 레벨까지 %s XP · 밭 %d/%d" % [D.comma(D.lv_xp(G.S.level + 1) - G.S.xp), G.cnt(func(T): return T.t == "plot"), G.plot_cap()], 13, INK_SOFT)]
+	var rw := 300.0
+	var lines := [stat_row("ic_crown", "%s · 레벨 %d" % [D.LANDS[G.S.land].n, G.S.level], rw), stat_row("ic_xp", "다음 레벨까지 %s XP" % D.comma(D.lv_xp(G.S.level + 1) - G.S.xp), rw), stat_row("ic_seed", "밭 %d / %d칸" % [G.cnt(func(T): return T.t == "plot"), G.plot_cap()], rw)]
 	var btns := [expand_btn()] if G.S.land + 1 < D.LANDS.size() else []
 	b.add_child(info(D.thumb("castle%d" % G.castle_tier()), lines, btns))
-	var s := lab("모조 얻는 법: 매일 출석 +2 · 레벨업 +3~10 · 목표 보상", 13, INK_SOFT); s.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; b.add_child(s)
 
 func open_expand() -> void:
 	if G.S.land + 1 >= D.LANDS.size(): return
@@ -907,35 +956,53 @@ func open_quests() -> void:
 	var b := open_sheet("왕국 목표", "quest")
 	for k in G.S.quests.size():
 		var q: Dictionary = G.S.quests[k]; var kk: int = k
-		var p := panel(Color("#fffaf0"), 18, 3, 3); b.add_child(p)
-		var h := row(12); p.add_child(h)
-		h.add_child(pic(D.thumb(q.ic), 50))
-		var vb := VBoxContainer.new(); vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL; vb.add_theme_constant_override("separation", 4); h.add_child(vb)
-		vb.add_child(lab(q.t, 17))
-		var pb := ProgressBar.new(); pb.show_percentage = false; pb.custom_minimum_size = Vector2(0, 14); pb.value = 100.0 * G.q_prog(q) / float(q.n)
-		var bg := sbox(Color("#ead5b4"), L, 2, 8); bg.content_margin_top = 0; bg.content_margin_bottom = 0
-		var fl := sbox(Color("#ffcf3a"), Color("#ffcf3a"), 0, 8); fl.content_margin_top = 0; fl.content_margin_bottom = 0
-		pb.add_theme_stylebox_override("background", bg); pb.add_theme_stylebox_override("fill", fl); vb.add_child(pb)
-		var rw := row(6); vb.add_child(rw)
+		var W: float = sheet.size.x - 34; var H: float = W / gaspect("quest_row")
+		var c := Control.new(); c.custom_minimum_size = Vector2(W, H); b.add_child(c)
+		c.add_child(gimg("quest_row", W, H))
+		var hx0 := W * 0.033; var hw := W * 0.13; var hy0 := H * 0.175; var hh := H * 0.66
+		var icn := TextureRect.new(); icn.texture = D.thumb(q.ic); icn.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; icn.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icn.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS; icn.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icn.position = Vector2(hx0 + hw * 0.08, hy0 + hh * 0.06); icn.size = Vector2(hw * 0.84, hh * 0.88); c.add_child(icn)
+		var tx := W * 0.18; var tw := W * 0.57
+		c.add_child(clab(q.t, 15, INK, Rect2(tx, H * 0.1, tw, H * 0.3), 0, L, HORIZONTAL_ALIGNMENT_LEFT))
+		var bar := ibar("quest_bar_frame", "quest_bar_fill", tw); bar.position = Vector2(tx, H * 0.42); c.add_child(bar)
+		set_bar(bar, G.q_prog(q) / float(q.n))
+		var rw := row(4); rw.position = Vector2(tx, H * 0.6); c.add_child(rw)
 		rw.add_child(reward_chip("coin", int(q.g))); rw.add_child(reward_chip("star", int(q.x)))
 		if int(q.mj): rw.add_child(reward_chip("mojo", int(q.mj)))
 		var done := G.q_done(q)
-		var cb := jbtn("받기" if done else "%d/%d" % [G.q_prog(q), int(q.n)], "yellow" if done else "white", 17)
-		cb.disabled = not done; cb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		cb.pressed.connect(func(): SND.play("quest"); G.claim_quest(kk); open_quests())
-		h.add_child(cb)
-	b.add_child(lab("목표를 이루면 새 목표가 생겨요 · 빈 풀밭 %d칸" % G.cnt(func(T): return T.t == "grass"), 13, INK_SOFT))
+		var sx := W * 0.77; var sw := W * 0.2
+		if done:
+			var cb := jbtn("받기", "yellow", 15); cb.position = Vector2(sx + (sw - cb.custom_minimum_size.x) / 2, (H - cb.custom_minimum_size.y) / 2 - 2)
+			cb.pressed.connect(func(): SND.play("quest"); G.claim_quest(kk); open_quests()); c.add_child(cb)
+		else:
+			c.add_child(clab("%d / %d" % [G.q_prog(q), int(q.n)], 17, INK, Rect2(sx, H * 0.21, sw, H * 0.61)))
 
 func open_me() -> void:
 	if intro: return
 	var b := open_sheet(G.S.name, "profile")
-	var how := jbtn("튜토리얼 목표 보기", "white", 15); how.pressed.connect(func(): close_sheet(); _on_goal())
-	b.add_child(info(D.thumb("pt_" + G.S.ruler), [lab("%s 폐하의 왕국" % _ruler_name(), 19), lab("레벨 %d · 경험치 %s · %d일차" % [G.S.level, D.comma(G.S.xp), int(G.S.gt / D.DAY) + 1], 13, INK_SOFT)], [how]))
+	var how := jbtn("튜토리얼 다시 보기", "mint", 16); how.pressed.connect(func(): close_sheet(); _on_goal())
+	var h := row(16); b.add_child(h)
+	h.add_child(ringed(D.thumb("pt_" + G.S.ruler), 112))
+	var vb := VBoxContainer.new(); vb.add_theme_constant_override("separation", 6); h.add_child(vb)
+	var rw := 320.0
+	vb.add_child(stat_row("ic_crown", "%s 폐하의 왕국" % _ruler_name(), rw))
+	vb.add_child(stat_row("ic_xp", "레벨 %d · 경험치 %s" % [G.S.level, D.comma(G.S.xp)], rw))
+	vb.add_child(stat_row("ic_calendar", "%d일째 다스리는 중" % (int(G.S.gt / D.DAY) + 1), rw))
+	how.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; vb.add_child(how)
 
-func _opt_btn(label: String, key: String, def: bool) -> Button:
+func _opt_btn(label: String, key: String, def: bool, ic := "ic_music") -> Control:
 	if not G.S.has("opts"): G.S.opts = {}
 	var on: bool = bool(G.S.opts.get(key, def))
-	var b := jbtn("%s %s" % [label, "켜짐" if on else "꺼짐"], "mint" if on else "white", 15)
+	var W: float = sheet.size.x - 34; var H: float = W / gaspect("settings_row")
+	var b := Button.new(); b.focus_mode = Control.FOCUS_NONE; b.custom_minimum_size = Vector2(W, H)
+	for st in ["normal", "hover", "pressed", "disabled", "focus"]: b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+	b.add_child(gimg("settings_row", W, H))
+	var icn := gimg(ic, H * 0.6, H * 0.6); icn.position = Vector2(W * 0.035, H * 0.2); b.add_child(icn)
+	b.add_child(clab(label, 17, INK, Rect2(W * 0.035 + H * 0.75, 0, W * 0.5, H), 0, L, HORIZONTAL_ALIGNMENT_LEFT))
+	var sh := H * 0.62; var sw := sh * gaspect("switch_on")
+	var sv := gimg("switch_on" if on else "switch_off", sw, sh); sv.position = Vector2(W * 0.8 - sw / 2, H * 0.52 - sh / 2); b.add_child(sv)
+	b.button_down.connect(func(): SND.play("click", -4.0))
 	b.pressed.connect(func():
 		G.S.opts[key] = not bool(G.S.opts.get(key, def)); G.save_game(); SND.start_bgm()
 		if key == "fullview" and not G.S.opts[key]: world.fit_cam()
@@ -944,9 +1011,7 @@ func _opt_btn(label: String, key: String, def: bool) -> Button:
 
 func open_dev() -> void:
 	var b := open_sheet("설정", "settings")
-	var r0 := row(); b.add_child(r0)
-	r0.add_child(_opt_btn("배경음", "bgm", true)); r0.add_child(_opt_btn("효과음", "sfx", true)); r0.add_child(_opt_btn("섬 전체 보기", "fullview", false))
-	b.add_child(lab("섬 전체 보기를 켜면 숲 너머까지 마음껏 축소할 수 있어요", 13, INK_SOFT))
+	b.add_child(_opt_btn("배경음", "bgm", true, "ic_music")); b.add_child(_opt_btn("효과음", "sfx", true, "ic_sfx")); b.add_child(_opt_btn("섬 전체 보기", "fullview", false, "ic_fullview"))
 	if not G.DEV: return
 	b.add_child(lab("테스트 모드", 16))
 	b.add_child(lab("시간 속도 (×1 = 리얼타임)", 14, INK_SOFT))
@@ -967,15 +1032,9 @@ func open_dev() -> void:
 
 # =============== 손가락 안내 ===============
 func _build_hand() -> void:
-	hand = Control.new(); hand.mouse_filter = Control.MOUSE_FILTER_IGNORE; hand.size = Vector2(40, 46); hand.visible = false
-	hand.draw.connect(func():
-		# 검지로 가리키는 하얀 장갑 (손끝이 (8,0))
-		var o := L
-		hand.draw_rect(Rect2(3, 0, 11, 26), o, true); hand.draw_circle(Vector2(8.5, 3), 5.5, o)
-		hand.draw_rect(Rect2(3, 16, 30, 22), o, true); hand.draw_circle(Vector2(18, 38), 15, o)
-		hand.draw_rect(Rect2(5.5, 2, 6, 24), Color.WHITE, true); hand.draw_circle(Vector2(8.5, 3.5), 3, Color.WHITE)
-		hand.draw_rect(Rect2(5.5, 18, 25, 18), Color.WHITE, true); hand.draw_circle(Vector2(18, 37), 12.5, Color.WHITE)
-		for x in [14.0, 20.0, 26.0]: hand.draw_line(Vector2(x, 19), Vector2(x, 27), Color(0.29, 0.16, 0.09, 0.5), 1.4, true))
+	hand = Control.new(); hand.mouse_filter = Control.MOUSE_FILTER_IGNORE; hand.size = Vector2(44, 51); hand.visible = false
+	var hi := gimg("tutorial_hand", 44, 51); hi.name = "Up"; hand.add_child(hi)
+	var hp := gimg("tutorial_hand_press", 44, 51); hp.name = "Down"; hp.visible = false; hand.add_child(hp)
 	root.add_child(hand)
 
 func goal_target():
@@ -1042,12 +1101,15 @@ func _process(delta: float) -> void:
 		var k := 1.0 + 0.04 * sin(Time.get_ticks_msec() / 220.0); all_btn.scale = Vector2(k, k)
 	if live_l and is_instance_valid(live_l):
 		_live_t += delta
-		if _live_t > 0.25: _live_t = 0.0; live_l.text = live_fn.call()
+		if _live_t > 0.25:
+			_live_t = 0.0; live_l.text = live_fn.call()
+			if live_bar and is_instance_valid(live_bar): set_bar(live_bar, live_prog.call())
 	var p = hand_point()
 	hand.visible = p != null
 	if p != null:
 		var poke: float = absf(sin(Time.get_ticks_msec() / 260.0)) * 6.0
-		hand.position = p - Vector2(8, 0) + Vector2(poke * 0.4, poke)
+		hand.position = p - Vector2(3, 2) + Vector2(poke * 0.4, poke)
+		hand.get_node("Down").visible = poke < 1.2; hand.get_node("Up").visible = poke >= 1.2
 
 # =============== 시작 화면 ===============
 func show_intro() -> void:
@@ -1095,12 +1157,15 @@ func _intro_ruler() -> void:
 
 func _intro_name() -> void:
 	var vb := _intro_box()
-	vb.add_child(_center(pic(D.thumb("pt_" + G.S.ruler), 110, false)))
+	vb.add_child(_center(ringed(D.thumb("pt_" + G.S.ruler), 120)))
 	var t := lab("왕국 이름을 지어주세요", 22); t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; vb.add_child(t)
-	var le := LineEdit.new(); le.text = G.S.name; le.max_length = 10; le.alignment = HORIZONTAL_ALIGNMENT_CENTER; le.custom_minimum_size = Vector2(280, 48)
-	le.add_theme_font_size_override("font_size", 22); le.add_theme_color_override("font_color", INK)
-	le.add_theme_stylebox_override("normal", sbox(Color.WHITE, L, 3, 16)); le.add_theme_stylebox_override("focus", sbox(Color.WHITE, Color("#ff8ab4"), 3, 16))
-	vb.add_child(_center(le))
+	var fw := 340.0; var fh := fw / gaspect("name_field")
+	var fc := Control.new(); fc.custom_minimum_size = Vector2(fw, fh); fc.add_child(gimg("name_field", fw, fh))
+	var le := LineEdit.new(); le.text = G.S.name; le.max_length = 10; le.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	le.position = Vector2(fw * 0.12, fh * 0.3); le.size = Vector2(fw * 0.82, fh * 0.58)
+	le.add_theme_font_size_override("font_size", 22); le.add_theme_color_override("font_color", INK); le.add_theme_color_override("caret_color", INK)
+	for st in ["normal", "focus", "read_only"]: le.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+	fc.add_child(le); vb.add_child(_center(fc))
 	var go := jbtn("건국하기!", "pink", 24); go.name = "GoPlay"; vb.add_child(_center(go))
 	go.pressed.connect(func():
 		var v := le.text.strip_edges(); G.S.name = v if v != "" else "말랑 왕국"; G.S.started = true; G.set_goal(0)

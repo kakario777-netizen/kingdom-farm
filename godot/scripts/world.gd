@@ -39,7 +39,7 @@ func _ready() -> void:
 	marks = Node2D.new(); add_child(marks); marks.draw.connect(_draw_marks)
 	objs = Node2D.new(); objs.y_sort_enabled = true; add_child(objs)
 	fog = Node2D.new(); add_child(fog); fog.draw.connect(_draw_fog)
-	over = Node2D.new(); add_child(over); over.draw.connect(_draw_over)
+	over = Node2D.new(); add_child(over); over.draw.connect(_draw_over); over.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	glow = Node2D.new(); var gm := CanvasItemMaterial.new(); gm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD; glow.material = gm
 	add_child(glow); glow.draw.connect(_draw_glow)
 	pops = Node2D.new(); add_child(pops)
@@ -142,31 +142,22 @@ func _fence_ring(R: Dictionary) -> void:
 	for y in range(R.y0, R.y1):
 		put.call("fence_wood_l", R.x0, y, true); put.call("fence_wood_l", R.x1, y, false)
 
-func _stake_ring(R: Dictionary, flag: Color, sign: bool) -> void:
+func _stake_ring(R: Dictionary, _flag: Color, sign: bool) -> void:
 	var pts: Array = []
 	for x in range(R.x0, R.x1 + 1): pts.append(Vector2(x, R.y0)); pts.append(Vector2(x, R.y1))
 	for y in range(R.y0 + 1, R.y1): pts.append(Vector2(R.x0, y)); pts.append(Vector2(R.x1, y))
 	for q in pts:
 		var n := Node2D.new(); n.position = D.P(q.x, q.y) + Vector2(0, 0.01); objs.add_child(n); stakes.append(n)
-		if sign: n.scale = Vector2(1.6, 1.6)
-		var fc := flag
-		n.draw.connect(func():
-			n.draw_set_transform(Vector2(1, 1), 0, Vector2(1, 0.45)); n.draw_circle(Vector2.ZERO, 4.5, Color(0, 0, 0, 0.18)); n.draw_set_transform(Vector2.ZERO)
-			n.draw_line(Vector2(0, 1), Vector2(0, -15), Color("#4a2a17"), 3.6, true)
-			n.draw_line(Vector2(0, 0), Vector2(0, -14), Color("#c48a55"), 1.8, true)
-			n.draw_colored_polygon(PackedVector2Array([Vector2(0.5, -15), Vector2(8, -12.2), Vector2(0.5, -9.5)]), Color("#4a2a17"))
-			n.draw_colored_polygon(PackedVector2Array([Vector2(1.2, -14.2), Vector2(6.6, -12.2), Vector2(1.2, -10.3)]), fc))
+		n.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		n.draw.connect(func(): _di(n, "stake_yellow", Vector2(0, -10), 22))
 	if sign:
 		var n := Node2D.new(); n.position = D.P(R.x1, R.y0) + Vector2(0, 0.02); n.z_index = 5; objs.add_child(n); stakes.append(n)
+		n.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		var nl: Dictionary = D.LANDS[G.S.land + 1]
 		var txt := "%s G" % D.comma(nl.cost)
 		n.draw.connect(func():
-			var w: float = D.font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 16
-			n.draw_line(Vector2(0, 2), Vector2(0, -34), Color("#4a2a17"), 5, true); n.draw_line(Vector2(0, 2), Vector2(0, -34), Color("#a96b44"), 3, true)
-			var r := Rect2(-w / 2, -54, w, 22)
-			var sb := StyleBoxFlat.new(); sb.bg_color = Color("#f2d29b"); sb.border_color = Color("#4a2a17"); sb.set_border_width_all(2); sb.set_corner_radius_all(5)
-			n.draw_style_box(sb, r)
-			n.draw_string(D.font, Vector2(r.position.x, r.position.y + 16), txt, HORIZONTAL_ALIGNMENT_CENTER, w, 13, Color("#4a2a17")))
+			var r := _di(n, "sign_price", Vector2(0, -24), 50)
+			_txt(n, txt, Rect2(r.position + Vector2(r.size.x * 0.1, r.size.y * 0.2), Vector2(r.size.x * 0.8, r.size.y * 0.31)), 14, Color("#4a2a17")))
 
 # ---------------- 안개(내 땅+여유 너머만) ----------------
 func _fog_rect() -> Dictionary:
@@ -383,13 +374,15 @@ func refresh() -> void:
 			else:
 				var B: Dictionary = D.BUILDS[T.b]
 				if B.cat == "fence":
-					var f := Node2D.new(); n.add_child(f)
-					var k: String = T.b; var m := _fence_mask(i)
-					f.draw.connect(func(): _draw_fence(f, k, m)); h = 24.0
+					var m := _fence_mask(i)
+					if (m & 2) or (m & 8) or m == 0:   # 가로로 이어짐 → 위오른쪽 변
+						var fr := D.make_sprite(T.b + "_r"); n.add_child(fr)
+					if (m & 1) or (m & 4):   # 세로로 이어짐 → 위왼쪽 변
+						var fl := D.make_sprite(T.b + "_l"); n.add_child(fl)
+					h = 24.0
 				else:
 					if G.bld_state(T) == "build" and float(D.BUILDS[T.b].t) > 0:
-						var sc := Node2D.new(); n.add_child(sc); var ii := i
-						sc.draw.connect(func(): _draw_scaffold(sc, ii)); sc.set_meta("anim", true); h = 50.0
+						n.add_child(D.make_sprite("scaffold")); h = D.spr_h("scaffold")
 					else:
 						var s := D.make_sprite(T.b)
 						if s.texture == null: s = D.make_sprite("fountain")
@@ -484,20 +477,16 @@ func _draw_bubbles() -> void:
 		var p := D.P(wk.u, wk.v)
 		if wk.emote > 0:
 			var a: float = min(1.0, wk.emote * 2.0); var yy: float = p.y - 50 - (1.2 - wk.emote) * 10
-			if wk.emk == "heart":
-				over.draw_circle(Vector2(p.x + 7.5, yy - 3), 3.6, Color(1, 0.31, 0.43, a)); over.draw_circle(Vector2(p.x + 12.5, yy - 3), 3.6, Color(1, 0.31, 0.43, a))
-				over.draw_colored_polygon(PackedVector2Array([Vector2(p.x + 4.2, yy - 1.5), Vector2(p.x + 15.8, yy - 1.5), Vector2(p.x + 10, yy + 5)]), Color(1, 0.31, 0.43, a))
-			else:
-				over.draw_string(D.font, Vector2(p.x + 5, yy + 4), "♪", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.29, 0.16, 0.09, a))
+			_di(over, "fx_heart" if wk.emk == "heart" else "fx_note", Vector2(p.x + 10, yy), 13, a)
 		if wk.talk > 0:
 			var nm: String = D.CHARS[wk.type].n
-			var tw: float = max(D.font.get_string_size(wk.say, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x, D.font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x) + 16
-			var r := Rect2(p.x - tw / 2, p.y - 78, tw, 32)
-			var sb := StyleBoxFlat.new(); sb.bg_color = Color.WHITE; sb.border_color = Color("#4a2a17"); sb.set_border_width_all(2); sb.set_corner_radius_all(10); sb.anti_aliasing = true
-			over.draw_style_box(sb, r)
-			over.draw_colored_polygon(PackedVector2Array([Vector2(p.x - 5, r.end.y - 1), Vector2(p.x + 5, r.end.y - 1), Vector2(p.x, r.end.y + 6)]), Color.WHITE)
-			over.draw_string(D.font, Vector2(r.position.x, r.position.y + 12), nm, HORIZONTAL_ALIGNMENT_CENTER, tw, 10, Color("#ff5f93"))
-			over.draw_string(D.font, Vector2(r.position.x, r.position.y + 26), wk.say, HORIZONTAL_ALIGNMENT_CENTER, tw, 12, Color("#5a3a28"))
+			# 대화창 그림을 작게: 분홍 이름표에 이름, 몸통에 말
+			var tw: float = D.font.get_string_size(wk.say, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+			var tbx := _tx("talk_box"); var asp: float = float(tbx.get_width()) / tbx.get_height() if tbx else 3.46
+			var bw: float = clamp(tw / 0.86, 160.0, 240.0); var bh: float = bw / asp
+			var r := _di(over, "talk_box", Vector2(p.x, p.y - 70 - bh / 2 + 8), bh)
+			_txt(over, nm, Rect2(r.position + Vector2(r.size.x * 0.06, r.size.y * 0.03), Vector2(r.size.x * 0.3, r.size.y * 0.2)), 10, Color.WHITE)
+			_txt(over, wk.say, Rect2(r.position + Vector2(r.size.x * 0.06, r.size.y * 0.32), Vector2(r.size.x * 0.88, r.size.y * 0.5)), 12, Color("#5a3a28"))
 
 func _draw_sky_star() -> void:
 	var st: Dictionary = G.S.get("star", {})
@@ -505,11 +494,7 @@ func _draw_sky_star() -> void:
 	var i: int = st.i; var p := D.P(i % D.COLS + 0.5, i / D.COLS + 0.5, 30) + Vector2(0, sin(t * 3.0) * 4.0)
 	over.draw_circle(p, 22, Color(1, 0.95, 0.5, 0.25 + 0.1 * sin(t * 5.0)))
 	over.draw_set_transform(p, sin(t * 2.0) * 0.2)
-	var pts := PackedVector2Array(); var pts2 := PackedVector2Array()
-	for k in 10:
-		var a := -PI / 2 + k * PI / 5
-		pts.append(Vector2(cos(a), sin(a)) * (17.0 if k % 2 == 0 else 8.0)); pts2.append(Vector2(cos(a), sin(a)) * (14.0 if k % 2 == 0 else 6.5))
-	over.draw_colored_polygon(pts, Color("#4a2a17")); over.draw_colored_polygon(pts2, Color("#fff36b"))
+	_di(over, "fx_star_small", Vector2.ZERO, 34)
 	over.draw_set_transform(Vector2.ZERO)
 
 func _draw_glow() -> void:
@@ -537,32 +522,42 @@ func _star(p: Vector2, s: float, col: Color) -> void:
 		pts.append(p + Vector2(cos(a), sin(a)) * rr)
 	over.draw_colored_polygon(pts, col)
 
+## 화면 UI 그림(ui/g)을 세상에 그림: 가운데 c, 높이 h, 비율 그대로
+var _tc := {}
+func _tx(id: String) -> Texture2D:
+	if not _tc.has(id):
+		var path := "res://ui/g/%s.webp" % id
+		_tc[id] = load(path) if ResourceLoader.exists(path) else null
+	return _tc[id]
+func _di(ci: CanvasItem, id: String, c: Vector2, h: float, a := 1.0) -> Rect2:
+	var tx := _tx(id)
+	if tx == null: return Rect2()
+	var w := h * tx.get_width() / tx.get_height(); var r := Rect2(c - Vector2(w, h) / 2, Vector2(w, h))
+	ci.draw_texture_rect(tx, r, false, Color(1, 1, 1, a)); return r
+func _txt(ci: CanvasItem, text: String, r: Rect2, size: int, col: Color) -> void:
+	var fs := size
+	while fs > 6 and D.font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > r.size.x: fs -= 1
+	var asc := D.font.get_ascent(fs); var dsc := D.font.get_descent(fs)
+	ci.draw_string(D.font, Vector2(r.position.x, r.position.y + (r.size.y + asc - dsc) / 2), text, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, fs, col)
+
+## 건물 위 알림 말풍선(그림)
 func _badge(p: Vector2, kind: String) -> void:
 	p.y += sin(t * 4.0) * 2.5
-	over.draw_circle(p + Vector2(0, 16), 7, Color(0, 0, 0, 0.15))
-	over.draw_circle(p, 14, Color("#4a2a17"))
-	over.draw_circle(p, 12, Color.WHITE)
-	match kind:
-		"coin":
-			over.draw_circle(p, 9, Color("#e09a20")); over.draw_circle(p, 7.5, Color("#ffc93c"))
-			over.draw_string(D.font, p + Vector2(-4, 4.5), "G", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#b06a10"))
-		"box":
-			over.draw_rect(Rect2(p + Vector2(-8, -7), Vector2(16, 14)), Color("#ff8fb5"))
-			over.draw_rect(Rect2(p + Vector2(-1.5, -7), Vector2(3, 14)), Color.WHITE)
-			over.draw_rect(Rect2(p + Vector2(-8, -1.5), Vector2(16, 3)), Color.WHITE)
-		"dead":
-			over.draw_string(D.font, p + Vector2(-5, 5), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#c0392b"))
+	_di(over, {"coin": "bubble_tax", "box": "bubble_job", "dead": "fx_exclaim"}.get(kind, "bubble_tax"), p, 34)
 
+## 공사·작업 시간 막대(그림 틀 + 홈 안쪽만큼 잘라 그린 채움)
 func _bar(p: Vector2, f: float) -> void:
-	over.draw_rect(Rect2(p + Vector2(-23, -5), Vector2(46, 10)), Color("#4a2a17"))
-	over.draw_rect(Rect2(p + Vector2(-21, -3), Vector2(42, 6)), Color("#ead5b4"))
-	over.draw_rect(Rect2(p + Vector2(-21, -3), Vector2(max(4.0, 42.0 * f), 6)), Color("#ffcf3a"))
+	var r := _di(over, "world_bar_frame", p, 10)
+	var fx := _tx("world_bar_fill")
+	if fx == null or r.size.x <= 0: return
+	var g := Rect2(r.position + Vector2(r.size.x * 0.04, r.size.y * 0.21), Vector2(r.size.x * 0.92, r.size.y * 0.59))
+	var k: float = clamp(f, 0.04, 1.0)
+	over.draw_texture_rect_region(fx, Rect2(g.position, Vector2(g.size.x * k, g.size.y)), Rect2(0, 0, fx.get_width() * k, fx.get_height()))
 
+## 일 시킬 수 있는 가게 표시(리본 팻말)
 func _sign(p: Vector2) -> void:
-	over.draw_rect(Rect2(p + Vector2(-0.8, -2), Vector2(1.6, 9)), Color("#8a5a3a"))
-	over.draw_rect(Rect2(p + Vector2(-12, -10), Vector2(24, 10)), Color("#4a2a17"))
-	over.draw_rect(Rect2(p + Vector2(-11, -9), Vector2(22, 8)), Color("#fff36b"))
-	over.draw_string(D.font, p + Vector2(-10, -2.3), "OPEN", HORIZONTAL_ALIGNMENT_LEFT, -1, 7, Color("#4a2a17"))
+	var r := _di(over, "tag_new", p + Vector2(0, -6), 15)
+	_txt(over, "OPEN", Rect2(r.position + Vector2(r.size.x * 0.15, r.size.y * 0.33), Vector2(r.size.x * 0.7, r.size.y * 0.52)), 8, Color("#5a3010"))
 
 func _pop(i: int, text: String, kind: String) -> void:
 	var c := i % D.COLS; var r := i / D.COLS
